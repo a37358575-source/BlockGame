@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kiln: a merging tile puzzle</title>
+<style>
+  :root { --bg:#dfe7e4; --ink:#173b3f; --tray:#173b3f; --slot:#24535a; }
+  * { box-sizing:border-box; margin:0; }
+  body { min-height:100vh; min-height:100dvh; display:grid; place-content:center; gap:16px;
+    padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));
+    background:var(--bg); color:var(--ink); font-family:"Trebuchet MS",system-ui,sans-serif; }
+  header, footer { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h1 { font:700 3rem Georgia,serif; }
+  .scores { text-align:right; line-height:1.5; font-variant-numeric:tabular-nums; }
+  #board { width:min(92vw,62vh,440px); aspect-ratio:1; display:grid; grid-template:repeat(4,1fr)/repeat(4,1fr);
+    gap:8px; padding:8px; background:var(--tray); border-radius:16px; touch-action:none; user-select:none; }
+  .tile { display:grid; place-items:center; border-radius:10px; background:var(--slot);
+    font-weight:700; font-size:clamp(1.2rem,7vw,2rem); }
+  .pop { animation:pop .18s ease-out; }
+  @keyframes pop { 50% { transform:scale(1.1); } }
+  @media (prefers-reduced-motion:reduce) { .pop { animation:none; } }
+  button { font:inherit; font-weight:700; padding:12px 18px; border:0; border-radius:8px;
+    background:var(--ink); color:#fff; cursor:pointer; }
+  #msg { max-width:220px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kiln</h1>
+  <div class="scores">Score <b id="score">0</b><br>Best <b id="best">0</b></div>
+</header>
+<main id="board" aria-label="Game board"></main>
+<footer>
+  <p id="msg" aria-live="polite"></p>
+  <button id="new">New game</button>
+</footer>
+<script>
+const SIZE = 4;
+// Tile colors heat up as values grow: clay, amber, red, then white-hot.
+const COLORS = {2:'#e8ddcb',4:'#e3c9a3',8:'#e8ad5f',16:'#e48d3f',32:'#d96c35',64:'#c4472d',
+  128:'#a8323a',256:'#8c2f55',512:'#f2c14e',1024:'#f8dc7a',2048:'#fff6c9'};
+const DARK_TEXT = [2,4,8,16,512,1024,2048];
+const $ = id => document.getElementById(id);
+let grid, score, won, best = 0;
+try { best = Number(localStorage.getItem('kiln-best')) || 0; } catch {}
+
+function start() {
+  grid = Array(SIZE * SIZE).fill(0);
+  score = 0; won = false;
+  $('msg').textContent = 'Swipe to merge matching tiles.';
+  spawn(); spawn(); draw();
+}
+
+function spawn() {
+  const empty = grid.flatMap((v, i) => v ? [] : [i]);
+  const i = empty[Math.floor(Math.random() * empty.length)];
+  grid[i] = Math.random() < 0.9 ? 2 : 4;
+}
+
+// Board indexes of line n, ordered from the edge tiles move toward.
+function line(n, dir) {
+  return [...Array(SIZE).keys()].map(k => {
+    if (dir === 'left')  return n * SIZE + k;
+    if (dir === 'right') return n * SIZE + SIZE - 1 - k;
+    if (dir === 'up')    return k * SIZE + n;
+    return (SIZE - 1 - k) * SIZE + n;
+  });
+}
+
+function move(dir) {
+  let changed = false;
+  const merged = [];
+  for (let n = 0; n < SIZE; n++) {
+    const idx = line(n, dir);
+    const tiles = idx.map(i => grid[i]).filter(Boolean);
+    const out = [];
+    for (let k = 0; k < tiles.length; k++) {
+      if (tiles[k] === tiles[k + 1]) {
+        const v = tiles[k] * 2;
+        merged.push(idx[out.length]);
+        out.push(v); score += v; k++;
+      } else out.push(tiles[k]);
+    }
+    idx.forEach((i, k) => {
+      const v = out[k] || 0;
+      if (grid[i] !== v) changed = true;
+      grid[i] = v;
+    });
+  }
+  if (!changed) return;
+  spawn();
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('kiln-best', best); } catch {}
+  }
+  if (!won && grid.some(v => v >= 2048)) {
+    won = true;
+    $('msg').textContent = 'You fired a 2048! Keep going.';
+  }
+  if (stuck()) $('msg').textContent = 'No moves left. Start a new game.';
+  draw(merged);
+}
+
+function stuck() {
+  return grid.every((v, i) => v &&
+    (i % SIZE === SIZE - 1 || v !== grid[i + 1]) && v !== grid[i + SIZE]);
+}
+
+function draw(merged = []) {
+  $('board').replaceChildren(...grid.map((v, i) => {
+    const el = document.createElement('div');
+    el.className = 'tile' + (merged.includes(i) ? ' pop' : '');
+    if (v) {
+      el.textContent = v;
+      el.style.background = COLORS[v] || '#fff';
+      el.style.color = DARK_TEXT.includes(v) || v > 2048 ? '#173b3f' : '#fff';
+    }
+    return el;
+  }));
+  $('score').textContent = score;
+  $('best').textContent = best;
+}
+
+addEventListener('keydown', e => {
+  if (!e.key.startsWith('Arrow')) return;
+  e.preventDefault();
+  move(e.key.slice(5).toLowerCase());
+});
+
+let from = null;
+$('board').addEventListener('pointerdown', e => {
+  from = [e.clientX, e.clientY];
+  $('board').setPointerCapture(e.pointerId);
+});
+$('board').addEventListener('pointerup', e => {
+  if (!from) return;
+  const dx = e.clientX - from[0], dy = e.clientY - from[1];
+  from = null;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+});
+$('board').addEventListener('pointercancel', () => from = null);
+$('new').addEventListener('click', start);
+start();
+</script>
+</body>
+</html>
